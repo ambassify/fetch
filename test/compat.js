@@ -58,7 +58,7 @@ describe('compat', () => {
         url = server.url;
         warnings = recordWarnings();
         mock('uuid', { v4: () => 'uuid-v4-1234' });
-        process.env.AMBASSIFY_FETCH_MODE = 'compat';
+        process.env.AMBASSIFY_FETCH_MODE = 'compat-warn';
         fetch = mock.reRequire(ROOT);
     });
 
@@ -577,7 +577,7 @@ describe('compat', () => {
             cwd: ROOT,
             encoding: 'utf8',
             timeout: 10000,
-            env: { PATH: process.env.PATH, AMBASSIFY_FETCH_MODE: 'compat' }
+            env: { PATH: process.env.PATH, AMBASSIFY_FETCH_MODE: 'compat-warn' }
         });
 
         it('stays silent under --no-deprecation', function() {

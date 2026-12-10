@@ -51,18 +51,19 @@ function getAppName() {
     return 'unknown-node';
 }
 
-function isCompatMode() {
+function getMode() {
     var mode = typeof process != 'undefined' && process.env && process.env['AMBASSIFY_FETCH_MODE'];
 
-    if (mode && mode != 'compat') {
+    if (mode && mode != 'compat' && mode != 'compat-warn') {
         process.emitWarning(
-            'AMBASSIFY_FETCH_MODE=' + JSON.stringify(mode) + ' is not a known mode, expected "compat"; '
-            + 'using the default mode',
+            'AMBASSIFY_FETCH_MODE=' + JSON.stringify(mode) + ' is not a known mode, '
+            + 'expected "compat" or "compat-warn"; using the default mode',
             { code: 'AFETCH_MODE_UNKNOWN' }
         );
+        return '';
     }
 
-    return mode == 'compat';
+    return mode || '';
 }
 
 // Based on `unfetch` polyfill
@@ -80,7 +81,12 @@ function getImplementation() {
         'x-request-id': appIdentifier + '+' + uuid(),
     };
 
-    if (isCompatMode())
+    var mode = getMode();
+
+    if (mode == 'compat')
+        impl = require('node-fetch');
+
+    if (mode == 'compat-warn')
         impl = require('./compat');
 
     if (!impl && typeof process == 'undefined')

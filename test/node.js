@@ -75,6 +75,16 @@ async function readErrorFields(fetch, url, options) {
     return [ err.type, err.errno ];
 }
 
+function assertPlainNodeFetch(res) {
+    for (const key of [ 'size', 'timeout' ])
+        assert.ok('value' in (Object.getOwnPropertyDescriptor(res, key) || {}), `res.${key} is a data property`);
+
+    const bodyOwn = Object.getOwnPropertyNames(res.body);
+    assert.deepStrictEqual(BODY_METHODS.map(([ name ]) => name).filter(name => bodyOwn.includes(name)), []);
+    assert.deepStrictEqual([ 'buffer', 'textConverted', 'clone' ].filter(key => Object.prototype.hasOwnProperty.call(res, key)), []);
+    assert.ok(!Object.prototype.hasOwnProperty.call(res.headers, 'raw'));
+}
+
 async function exerciseNodeFetchOnlyFeatures(fetch, url) {
     for (const options of OPTION_INPUTS)
         await (await fetch(url + '/hello', options)).text();
@@ -123,8 +133,8 @@ describe('node', () => {
         return mock.reRequire(PKG);
     }
 
-    function runFixture(fixture, flag, mode) {
-        return spawnSync(process.execPath, [ flag, path.join(__dirname, 'fixtures', fixture) ], {
+    function runFixture(fixture, flags, mode) {
+        return spawnSync(process.execPath, [ ...flags, path.join(__dirname, 'fixtures', fixture) ], {
             cwd: PKG,
             encoding: 'utf8',
             timeout: 10000,
@@ -176,13 +186,13 @@ describe('node', () => {
         assert.strictEqual(typeof res.buffer, 'function');
     });
 
-    const modes = [ undefined, 'compat' ];
+    const modes = [ undefined, 'compat', 'compat-warn' ];
     modes.forEach(mode => {
         it(`sends identification headers and streams bodies (mode ${mode})`, async () => {
             const fetch = load(mode);
 
             const res = await fetch(url + '/echo');
-            if (mode === 'compat')
+            if (mode)
                 assert.ok(res instanceof nodeFetch.Response, 'compat mode serves node-fetch responses');
 
             const { headers } = await res.json();
@@ -217,43 +227,88 @@ describe('node', () => {
         assert.deepStrictEqual(await warnings.take(), []);
     });
 
-    it('serves node-fetch in compat mode without touching global fetch', async () => {
-        const builtin = global.fetch;
-        const spy = (...args) => {
-            spy.calls++;
-            return builtin(...args);
-        };
-        spy.calls = 0;
-        global.fetch = spy;
+    const compatModes = [ 'compat', 'compat-warn' ];
+    compatModes.forEach(mode => {
+        it(`serves node-fetch in ${mode} mode without touching global fetch`, async () => {
+            const builtin = global.fetch;
+            const spy = (...args) => {
+                spy.calls++;
+                return builtin(...args);
+            };
+            spy.calls = 0;
+            global.fetch = spy;
 
-        const fetch = load('compat');
-        const res = await fetch(url + '/hello');
+            const fetch = load(mode);
+            const res = await fetch(url + '/hello');
 
-        assert.ok(res instanceof nodeFetch.Response);
-        assert.ok(res.body instanceof Readable);
-        assert.strictEqual(typeof res.buffer, 'function');
-        assert.strictEqual(spy.calls, 0);
-        assert.strictEqual(global.fetch, spy);
+            assert.ok(res instanceof nodeFetch.Response);
+            assert.ok(res.body instanceof Readable);
+            assert.strictEqual(typeof res.buffer, 'function');
+            assert.strictEqual(spy.calls, 0);
+            assert.strictEqual(global.fetch, spy);
+        });
+
+        it(`loads ${mode} mode without warnings`, async () => {
+            load(mode);
+
+            assert.deepStrictEqual(await warnings.take(), []);
+        });
+
+        it(`ignores ${mode} set after the module loaded`, async () => {
+            const fetch = load();
+            process.env.AMBASSIFY_FETCH_MODE = mode;
+
+            const res = await fetch(url + '/hello');
+
+            assert.ok(res.body instanceof global.ReadableStream);
+        });
     });
 
-    it('serves node-fetch in compat mode without global fetch and warns', async () => {
-        delete global.fetch;
-        const fetch = load('compat');
-        const res = await fetch(url + '/hello', { timeout: 1000 });
+    const missingGlobalWarnings = [ [ 'compat', [] ], [ 'compat-warn', [ 'AFETCH_TIMEOUT' ] ] ];
+    missingGlobalWarnings.forEach(([ mode, codes ]) => {
+        it(`serves node-fetch in ${mode} mode without global fetch`, async () => {
+            delete global.fetch;
+            const fetch = load(mode);
+            const res = await fetch(url + '/hello', { timeout: 1000 });
 
-        assert.ok(res instanceof nodeFetch.Response);
-        assert.ok(res.body instanceof Readable);
-        assert.strictEqual(typeof res.buffer, 'function');
-        assert.deepStrictEqual((await warnings.take()).map(w => w.code), [ 'AFETCH_TIMEOUT' ]);
+            assert.ok(res instanceof nodeFetch.Response);
+            assert.ok(res.body instanceof Readable);
+            assert.strictEqual(typeof res.buffer, 'function');
+            assert.deepStrictEqual((await warnings.take()).map(w => w.code), codes);
+        });
     });
 
-    it('ignores a mode set after the module loaded', async () => {
-        const fetch = load();
-        process.env.AMBASSIFY_FETCH_MODE = 'compat';
+    it('emits no warnings in compat mode for node-fetch-only features', async () => {
+        const fetch = load('compat');
 
+        await exerciseNodeFetchOnlyFeatures(fetch, url);
+
+        assert.deepStrictEqual(await warnings.take(), []);
+    });
+
+    it('serves uninstrumented node-fetch objects in compat mode', async () => {
+        const fetch = load('compat');
         const res = await fetch(url + '/hello');
+        const clone = res.clone();
+        const err = await fetch(await closedPortUrl()).then(() => assert.fail('request should reject'), e => e);
 
-        assert.ok(res.body instanceof global.ReadableStream);
+        assertPlainNodeFetch(res);
+        assertPlainNodeFetch(clone);
+        for (const key of [ 'type', 'errno' ])
+            assert.ok('value' in (Object.getOwnPropertyDescriptor(err, key) || {}), `err.${key} is a data property`);
+
+        await Promise.all([ res.text(), clone.text() ]);
+    });
+
+    const silentFlags = [ [ '--throw-deprecation' ], [] ];
+    silentFlags.forEach(flags => {
+        it(`runs res.buffer() in compat mode without warnings (${flags.join(' ') || 'no flag'})`, function() {
+            this.timeout(10000);
+            const child = runFixture('compat-buffer.cjs', flags, 'compat');
+
+            assert.strictEqual(child.status, 0, 'stderr: ' + child.stderr);
+            assert.ok(!child.stderr.includes('AFETCH_'), 'stderr: ' + child.stderr);
+        });
     });
 
     it('keeps compat mode when the variable is removed after load', async () => {
@@ -265,6 +320,25 @@ describe('node', () => {
         assert.ok(res instanceof nodeFetch.Response);
     });
 
+    it('keeps compat-warn mode when the variable is removed after load', async () => {
+        const fetch = load('compat-warn');
+        delete process.env.AMBASSIFY_FETCH_MODE;
+
+        const res = await fetch(url + '/hello', { timeout: 1000 });
+
+        assert.ok(res instanceof nodeFetch.Response);
+        assert.deepStrictEqual((await warnings.take()).map(w => w.code), [ 'AFETCH_TIMEOUT' ]);
+    });
+
+    it('stays silent in compat mode when compat-warn is set after load', async () => {
+        const fetch = load('compat');
+        process.env.AMBASSIFY_FETCH_MODE = 'compat-warn';
+
+        await (await fetch(url + '/hello', { timeout: 1000 })).text();
+
+        assert.deepStrictEqual(await warnings.take(), []);
+    });
+
     it('treats an empty mode as unset', async () => {
         const fetch = load('');
         const res = await fetch(url + '/hello');
@@ -274,7 +348,10 @@ describe('node', () => {
         assert.deepStrictEqual(await warnings.take(), []);
     });
 
-    const unknownModes = [ 'nodefetch', 'COMPAT', ' compat', 'compat ', ' ' ];
+    const unknownModes = [
+        'nodefetch', 'COMPAT', ' compat', 'compat ', ' ', 'COMPAT-WARN', 'Compat-Warn', 'compat_warn', 'compatwarn',
+        'compat-warn ', ' compat-warn', 'warn'
+    ];
     unknownModes.forEach(mode => {
         it(`warns once and falls back to default mode for unknown mode ${JSON.stringify(mode)}`, async () => {
             const fetch = load(mode);
@@ -282,10 +359,12 @@ describe('node', () => {
 
             assert.deepStrictEqual(loaded.map(w => [ w.name, w.code ]), [ [ 'Warning', 'AFETCH_MODE_UNKNOWN' ] ]);
             assert.ok(loaded[0].message.includes('AMBASSIFY_FETCH_MODE'), loaded[0].message);
-            assert.ok(loaded[0].message.includes('compat'), loaded[0].message);
+            assert.ok(loaded[0].message.includes('"compat"'), loaded[0].message);
+            assert.ok(loaded[0].message.includes('"compat-warn"'), loaded[0].message);
 
             const res = await fetch(url + '/hello');
             assert.ok(res.body instanceof global.ReadableStream);
+            assert.strictEqual(res.buffer, undefined);
             for (const options of OPTION_INPUTS)
                 await (await fetch(url + '/hello', options)).text();
             assert.deepStrictEqual(await warnings.take(), []);
@@ -303,7 +382,7 @@ describe('node', () => {
     deprecationFlags.forEach(flag => {
         it(`reports an unknown mode without failing under ${flag}`, function() {
             this.timeout(10000);
-            const child = runFixture('require-only.cjs', flag, 'nodefetch');
+            const child = runFixture('require-only.cjs', [ flag ], 'nodefetch');
 
             assert.strictEqual(child.status, 0, 'stderr: ' + child.stderr);
             assert.ok(child.stderr.includes('AFETCH_MODE_UNKNOWN'), 'stderr: ' + child.stderr);

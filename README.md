@@ -22,20 +22,26 @@ if that is missing it will check if we are actually using node by checking the e
 If `process` is not defined [unfetch](https://github.com/developit/unfetch) will be loaded, otherwise [node-fetch](https://www.npmjs.com/package/node-fetch) will be loaded.
 
 #### Compat mode
-Set `AMBASSIFY_FETCH_MODE=compat` to always use [node-fetch](https://www.npmjs.com/package/node-fetch), even when `global.fetch` exists.
-This replaces the `--no-experimental-fetch` `NODE_OPTIONS` workaround, which Node 24 and later refuse to start with.
+`AMBASSIFY_FETCH_MODE` makes the package always use [node-fetch](https://www.npmjs.com/package/node-fetch), even when `global.fetch` exists. It accepts two values:
+
+- `compat`: plain node-fetch, without warnings and without instrumentation overhead.
+  Use it as the drop-in replacement for the `--no-experimental-fetch` `NODE_OPTIONS` workaround, which Node 24 and later refuse to start with.
+- `compat-warn`: node-fetch that also emits the `AFETCH_*` deprecation warnings described below.
+  Use it to build the migration worklist from logs or test runs. It adds per-call overhead, most noticeably while streaming a response body.
 
 ```sh
 AMBASSIFY_FETCH_MODE=compat node app.js
+AMBASSIFY_FETCH_MODE=compat-warn node app.js
 ```
 
 - The variable is read once, when the module loads. Changing it afterwards has no effect.
-- Only the exact value `compat` enables compat mode. Unset or empty means the default mode.
-- Any other value emits a `Warning` with code `AFETCH_MODE_UNKNOWN` and falls back to the default mode.
+- Only the exact values `compat` and `compat-warn` are accepted: case-sensitive, without surrounding spaces. Unset or empty means the default mode.
+- Any other value emits a `Warning` with code `AFETCH_MODE_UNKNOWN`, naming both accepted values `"compat"` and `"compat-warn"`, and falls back to the default mode.
   It is not a deprecation, so `--no-deprecation` does not hide it and `--throw-deprecation` does not crash on it.
 
-In compat mode, every use of a node-fetch feature that builtin fetch lacks emits a `DeprecationWarning`
-with an `AFETCH_*` code and the file and line of the calling code.
+##### Deprecation warnings (`compat-warn`)
+With `AMBASSIFY_FETCH_MODE=compat-warn`, every use of a node-fetch feature that builtin fetch lacks emits a `DeprecationWarning`
+with an `AFETCH_*` code and the file and line of the calling code. `AMBASSIFY_FETCH_MODE=compat` emits none of them.
 Each code warns once per call site, so the warnings form the worklist for moving to builtin fetch.
 
 - Silence them with `node --no-deprecation`.
@@ -62,11 +68,11 @@ Each code warns once per call site, so the warnings form the worklist for moving
 | `AFETCH_ERR_TYPE` | reading `err.type` on a rejected request | `err.name` (`TypeError`, `TimeoutError`, `AbortError`) and `err.cause` |
 | `AFETCH_ERR_ERRNO` | reading `err.errno` on a rejected request | `err.cause.code` |
 
-Clones made with `res.clone()` warn like the original response.
-Portable usage does not warn: `res.json()`, `res.text()`, `res.arrayBuffer()`, `res.blob()`, `for await` over `res.body`,
+In `compat-warn`, clones made with `res.clone()` warn like the original response.
+Portable usage does not warn in `compat-warn`: `res.json()`, `res.text()`, `res.arrayBuffer()`, `res.blob()`, `for await` over `res.body`,
 `stream.pipeline(res.body, ...)`, `res.headers.get()`, and serializing a response or error.
 
-Known limitations, which compat mode does not warn about or warns about wrongly:
+Known limitations of `compat-warn`, which it does not warn about or warns about wrongly:
 
 - Body chunks are a `Buffer` in node-fetch and a `Uint8Array` with builtin fetch.
 - `err.code` is not flagged, because logger error serializers read it. Builtin fetch has no `err.code`; use `err.cause.code`.
