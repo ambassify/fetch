@@ -70,7 +70,7 @@ Each code warns once per call site, so the warnings form the worklist for moving
 
 In `compat-warn`, clones made with `res.clone()` warn like the original response.
 Portable usage does not warn in `compat-warn`: `res.json()`, `res.text()`, `res.arrayBuffer()`, `res.blob()`, `for await` over `res.body`,
-`stream.pipeline(res.body, ...)`, `res.headers.get()`, and serializing a response or error.
+`stream.pipeline(res.body, ...)` and `res.headers.get()`.
 
 Known limitations of `compat-warn`, which it does not warn about or warns about wrongly:
 
@@ -81,7 +81,7 @@ Known limitations of `compat-warn`, which it does not warn about or warns about 
 - When a wrapper library (e.g. `@ambassify/fetch-api`, `@ambassify/fetch-retried`) uses a node-fetch feature, the warning points at the wrapper library's own line, not at the application.
 - Code that already branches on `res.body instanceof ReadableStream` still warns when it takes the node-fetch branch.
 - `util.inspect` (and `console.log`) shows `err.type`, `err.errno`, `res.size` and `res.timeout` as getters instead of their values.
-- Object spread or `for...in` over an error or a response (e.g. logger serializers) reads `err.type`, `err.errno`, `res.size` and `res.timeout`, and warns.
+- `JSON.stringify`, `Object.assign`, object spread or `for...in` over an error or a response (e.g. logger serializers) reads `err.type`, `err.errno`, `res.size` and `res.timeout`, and warns at the calling line.
 - `err.type` and `err.errno` only warn on errors from a rejected request. Errors raised while reading the body (e.g. `invalid-json` from `res.json()`, `max-size` via `size`, `body-timeout`) do not warn.
 
 ## Contribute

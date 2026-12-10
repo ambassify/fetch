@@ -1,4 +1,5 @@
 const path = require('path');
+const util = require('util');
 const nodeFetch = require('node-fetch');
 
 const OWN_FILES = [ __filename, path.join(__dirname, 'index.js') ];
@@ -31,32 +32,19 @@ function hasOwn(target, name) {
     return Object.prototype.hasOwnProperty.call(target, name);
 }
 
-function getCallSites() {
-    const { prepareStackTrace, stackTraceLimit } = Error;
-    const holder = {};
-
-    try {
-        Error.prepareStackTrace = (_err, callSites) => callSites;
-        Error.stackTraceLimit = 10;
-        Error.captureStackTrace(holder, getCallSites);
-        // V8 ignores the override when nested in another prepareStackTrace or with frozen intrinsics.
-        return Array.isArray(holder.stack) ? holder.stack : [];
-    } finally {
-        Error.prepareStackTrace = prepareStackTrace;
-        Error.stackTraceLimit = stackTraceLimit;
-    }
-}
-
-// The first frame outside this package is the caller. Node internals, builtins (`<anonymous>`)
-// and node-fetch call these members on the consumer's behalf, so their calls are not reported.
+// The first frame outside this package is the caller. Node internals and node-fetch call these
+// members on the consumer's behalf, so their calls are not reported.
 function findCaller() {
-    const caller = getCallSites().find(site => !OWN_FILES.includes(site.getFileName()));
-    const file = caller && caller.getFileName();
+    if (typeof util.getCallSites != 'function')
+        return null;
+
+    const caller = util.getCallSites(10).find(site => !OWN_FILES.includes(site.scriptName));
+    const file = caller && caller.scriptName;
 
     if (!file || file.startsWith('node:') || file.startsWith(NODE_FETCH_DIR))
         return null;
 
-    return { file, line: caller.getLineNumber(), column: caller.getColumnNumber() };
+    return { file, line: caller.lineNumber, column: caller.columnNumber ?? caller.column };
 }
 
 function warn(code, message) {
