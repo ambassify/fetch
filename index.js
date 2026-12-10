@@ -51,6 +51,21 @@ function getAppName() {
     return 'unknown-node';
 }
 
+function getMode() {
+    var mode = typeof process != 'undefined' && process.env && process.env['AMBASSIFY_FETCH_MODE'];
+
+    if (mode && mode != 'compat' && mode != 'compat-warn') {
+        process.emitWarning(
+            'AMBASSIFY_FETCH_MODE=' + JSON.stringify(mode) + ' is not a known mode, '
+            + 'expected "compat" or "compat-warn"; using the default mode',
+            { code: 'AFETCH_MODE_UNKNOWN' }
+        );
+        return '';
+    }
+
+    return mode || '';
+}
+
 // Based on `unfetch` polyfill
 // https://github.com/developit/unfetch/blob/master/packages/isomorphic-unfetch/index.js
 function getImplementation() {
@@ -65,6 +80,14 @@ function getImplementation() {
         'user-agent': 'Ambassify ' + appName + ' - dev@ambassify.com',
         'x-request-id': appIdentifier + '+' + uuid(),
     };
+
+    var mode = getMode();
+
+    if (mode == 'compat')
+        impl = require('node-fetch');
+
+    if (mode == 'compat-warn')
+        impl = require('./compat');
 
     if (!impl && typeof process == 'undefined')
         impl = require('unfetch').default || require('unfetch');
